@@ -1,0 +1,57 @@
+<!-- SDK: Microsoft.NET.Sdk.Web, KHÔNG còn Microsoft.NET.Sdk.Worker (task 9.2).
+
+     Vì sao đổi SDK thay vì thêm một Kestrel listener thủ công vào Host.CreateApplicationBuilder:
+     PRD P0-7 đòi /health/live + /health/ready ở mọi service, và task 12.3 sẽ đòi /metrics ở
+     cùng chỗ. Cả hai là endpoint routing của ASP.NET Core, nên WebApplication cho đúng thứ cần
+     bằng một lần đổi; một listener thủ công sẽ phải tự dựng lại routing rồi vẫn phải đổi khi
+     12.3 tới. Consumer MassTransit không bị ảnh hưởng: chúng chạy qua IHostedService mà
+     AddMassTransit register, và WebApplication cũng là một IHost.
+
+     Sdk.Web tự set OutputType=Exe và FrameworkReference Microsoft.AspNetCore.App — hai dòng đó
+     đã bỏ khỏi file này vì lặp lại sẽ thành warning (và TreatWarningsAsErrors=true ở
+     Directory.Build.props biến warning thành lỗi build). -->
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>flashsale-worker-dev</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MassTransit.RabbitMQ" Version="$(MassTransitVersion)" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.*" />
+    <!-- Serilog.AspNetCore THÊM VÀO (không thay thế) Serilog.Extensions.Hosting: Worker giờ là
+         host HTTP nên UseSerilogRequestLogging() (access log của /health/*) chỉ có ở package này.
+         Cùng version 10.0.0 với ba service HTTP còn lại.
+
+         Hai dòng Extensions.Hosting + Settings.Configuration được BUMP 9.0.0 → 10.0.0, không phải
+         xoá: appsettings.json của Worker đọc Serilog qua ReadFrom.Configuration và dùng
+         CompactJsonFormatter, nên chúng là dependency thật, đáng khai báo tường minh. Nhưng
+         Serilog.AspNetCore 10.0.0 đòi CẢ HAI ở >= 10.0.0 (đọc từ nuspec của nó), nên giữ 9.0.0 sẽ
+         là package downgrade → NU1605, và Directory.Build.props có TreatWarningsAsErrors nên đó là
+         lỗi build, không phải warning. -->
+    <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Serilog.Settings.Configuration" Version="10.0.0" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageReference Include="Serilog.Formatting.Compact" Version="3.0.0" />
+    <PackageReference Include="Serilog.Enrichers.Environment" Version="3.0.1" />
+    <PackageReference Include="Serilog.Enrichers.Thread" Version="4.0.0" />
+
+      <PackageReference Include="AspNetCore.HealthChecks.NpgSql" Version="$(AspNetCoreHealthChecksNpgSqlVersion)" />
+      <PackageReference Include="AspNetCore.HealthChecks.Redis" Version="$(AspNetCoreHealthChecksRedisVersion)" />
+      <PackageReference Include="AspNetCore.HealthChecks.Rabbitmq" Version="$(AspNetCoreHealthChecksRabbitMQVersion)" />
+      <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="$(OpenTelemetryVersion)" />
+      <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="$(OpenTelemetryInstrumentationVersion)" />
+      <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="$(OpenTelemetryExporterOtlpVersion)" />
+      <PackageReference Include="OpenTelemetry.Exporter.Prometheus.AspNetCore" Version="$(OpenTelemetryExporterPrometheusAspNetCoreVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FlashSale.Application\FlashSale.Application.csproj" />
+    <ProjectReference Include="..\FlashSale.Infrastructure\FlashSale.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

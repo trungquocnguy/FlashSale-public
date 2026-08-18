@@ -1,0 +1,94 @@
+# docker-compose.yml
+# Phase 1a: Redis + PostgreSQL
+# Phase 1b: thêm RabbitMQ (xem section D1)
+
+services:
+
+  # ─── PostgreSQL ───────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: flashsale-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: flashsale
+      POSTGRES_USER: flashsale
+      POSTGRES_PASSWORD: flashsale_dev_123
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # KHÔNG mount seed SQL vào /docker-entrypoint-initdb.d/: nó chạy trên database RỖNG,
+      # trước khi migration tạo bảng `campaigns`, nên INSERT chắc chắn fail (postgres bỏ qua
+      # lỗi và container vẫn lên, nên lỗi này im lặng). Schema + seed giờ do migrate service
+      # trong docker-compose.app.yml chạy theo đúng thứ tự.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flashsale"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ─── Redis ────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: flashsale-redis
+    ports:
+      - "6379:6379"
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory 256mb
+      --maxmemory-policy noeviction
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ─── RabbitMQ ─────────────────────────────────────────────
+  # Phase 1b mới thêm. Management UI ở port 15672.
+  # Dùng image `management-alpine` để có UI sẵn, không phải install plugin.
+  # ─── RabbitMQ (+ delayed_message_exchange plugin) ─────────
+  # Phase 2 cần delayed-message để schedule expiry check sau 5 phút.
+  # Plugin "rabbitmq_delayed_message_exchange" được enable qua file
+  # enabled_plugins mount vào /etc/rabbitmq/
+  # Nhưng plugin này đã không được maintain tiếp cho nên đang quyết định dùng cách được recommend bởi RabbitMQ: https://github.com/rabbitmq/rabbitmq-delayed-message-exchange
+  # Using Dead Lettering for Message Delays
+  # Cách này sẽ tạo một "delay queue" có TTL 5 phút, sau đó dead-letter exchange sẽ route message sang queue để app consume.
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: flashsale-rabbitmq
+    ports:
+      - "5672:5672"     # AMQP protocol (app connect vào đây)
+      - "15672:15672"   # Management UI (browser)
+    environment:
+      RABBITMQ_DEFAULT_USER: flashsale
+      RABBITMQ_DEFAULT_PASS: flashsale_dev_123
+      # Tắt warning về default user dùng production (dev OK)
+      RABBITMQ_DEFAULT_VHOST: /
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Jaeger (Distributed Tracing) ─────────────────────────
+  # Phase 2 mới. All-in-one chạy collector + query + UI trong 1 container.
+  # Port 16686: UI | Port 4317: OTLP gRPC | Port 4318: OTLP HTTP
+  jaeger:
+    image: jaegertracing/all-in-one:1.54
+    container_name: flashsale-jaeger
+    ports:
+      - "16686:16686"   # Jaeger UI
+      - "4317:4317"     # OTLP gRPC (app export traces here)
+      - "4318:4318"     # OTLP HTTP (app export traces here)
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"  # Enable OTLP collector để app export traces qua gRPC/HTTP
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:

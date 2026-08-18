@@ -1,0 +1,41 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <PackageReference Include="FluentAssertions" Version="8.9.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.*" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <!-- Đọc trực tiếp AMQP BasicProperties.Priority để chứng minh priority sống sót qua
+         fanout hop (task 3.5 verify). Pin 6.8.1 = đúng version MassTransit.RabbitMQ 8.2.5
+         đang resolve, tránh lệch hai bản RabbitMQ.Client trong cùng process. -->
+    <PackageReference Include="RabbitMQ.Client" Version="6.8.1" />
+    <PackageReference Include="Testcontainers.PostgreSql" Version="4.11.0" />
+    <PackageReference Include="Testcontainers.Redis" Version="4.11.0" />
+    <PackageReference Include="Testcontainers.RabbitMq" Version="4.11.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FlashSale.Api\FlashSale.Api.csproj" />
+    <ProjectReference Include="..\..\src\FlashSale.Infrastructure\FlashSale.Infrastructure.csproj" />
+    <!-- Alias "sse": cả FlashSale.Api và FlashSale.SseService đều khai báo `public partial class
+         Program` (để WebApplicationFactory nhận ra), nên reference thẳng sẽ cho CS0433 ambiguous
+         `Program` ở IntegrationTestFixture + ThrottlingTests. Alias giữ assembly này NGOÀI global
+         namespace: file nào cần thì `extern alias sse;` (xem SseTestHost), còn mọi file cũ vẫn
+         resolve `Program` = Api như trước, không phải sửa gì. -->
+    <ProjectReference Include="..\..\src\FlashSale.SseService\FlashSale.SseService.csproj" Aliases="sse" />
+  </ItemGroup>
+
+</Project>

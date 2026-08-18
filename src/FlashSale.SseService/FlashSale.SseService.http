@@ -1,0 +1,6 @@
+@FlashSale.SseService_HostAddress = http://localhost:5003
+
+GET {{FlashSale.SseService_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

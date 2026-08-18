@@ -1,0 +1,10 @@
+global using System.Net;
+global using System.Net.Http.Json;
+global using FlashSale.Domain.Enums;
+global using FlashSale.Infrastructure.Persistence;
+global using FlashSale.IntegrationTests.Fixtures;
+global using FlashSale.IntegrationTests.Helpers;
+global using FluentAssertions;
+global using Microsoft.EntityFrameworkCore;
+global using Microsoft.Extensions.DependencyInjection;
+global using FlashSale.Application.Interfaces;

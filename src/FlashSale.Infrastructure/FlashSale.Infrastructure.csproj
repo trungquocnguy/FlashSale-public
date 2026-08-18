@@ -1,0 +1,62 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\FlashSale.Application\FlashSale.Application.csproj" />
+    <ProjectReference Include="..\FlashSale.Domain\FlashSale.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="$(EFCoreVersion)" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="$(EFCoreVersion)">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEFCoreVersion)" />
+    <PackageReference Include="Serilog.Enrichers.Environment" Version="3.0.1" />
+    <PackageReference Include="Serilog.Enrichers.Thread" Version="4.0.0" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageReference Include="StackExchange.Redis" Version="2.12.8" />
+    <PackageReference Include="MassTransit.RabbitMQ" Version="$(MassTransitVersion)" />
+
+      <None Update="Redis\Scripts\*.lua">
+          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </None>
+
+      <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+      <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="8.10.0" />
+      <PackageReference Include="Microsoft.Extensions.Http.Polly" Version="$(MicrosoftExtensionsHttpPollyVersion)" />
+      <PackageReference Include="Polly" Version="$(PollyVersion)" />
+      <PackageReference Include="Polly.Extensions.Http" Version="$(PollyExtensionsHttpVersion)" />
+      <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.0.2" />
+      <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.0.2" />
+      <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="$(OpenTelemetryVersion)" />
+      <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="$(OpenTelemetryInstrumentationVersion)" />
+      <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="$(OpenTelemetryInstrumentationVersion)" />
+      <PackageReference Include="OpenTelemetry.Instrumentation.EntityFrameworkCore" Version="$(OpenTelemetryInstrumentationEntityFrameworkCoreVersion)" />
+      <PackageReference Include="OpenTelemetry.Instrumentation.StackExchangeRedis" Version="$(OpenTelemetryInstrumentationStackExchangeRedisVersion)" />
+      <!-- Runtime metrics (CPU, GC, thread pool). Cùng biến version với AspNetCore/Http vì
+           1.15.1 yêu cầu OpenTelemetry.Api [1.15.3, 2.0.0) — khớp OpenTelemetryVersion 1.15.3
+           đang pin (kiểm trên NuGet, không suy đoán).
+           Thêm ở Phase 3a vì chẩn đoán bão hoà CPU cần số per-instance: nút thắt 1.000 VU là
+           TỔNG CPU của cả stack chứ không phải một service nào chạm 100%, và không có
+           process_cpu_seconds_total thì không thấy được điều đó từ dashboard. -->
+      <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" Version="$(OpenTelemetryInstrumentationVersion)" />
+      <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="$(OpenTelemetryExporterOtlpVersion)" />
+      <PackageReference Include="OpenTelemetry.Exporter.Prometheus.AspNetCore" Version="$(OpenTelemetryExporterPrometheusAspNetCoreVersion)" />
+
+      <!-- Health checks (task 9.2). Ở đây chứ không ở từng service: HealthCheckExtensions dùng
+           chung cho cả 4 host, và cả 4 đều đã reference Infrastructure. Ba package này vẫn được
+           khai báo lại trong csproj của Api/Worker (chúng có từ trước) — trùng nhưng cùng version
+           qua Directory.Build.props nên không có conflict; giữ lại để một service tương lai gọi
+           AddNpgSql/AddRedis/AddRabbitMQ trực tiếp không phải đoán package ở đâu ra. -->
+      <PackageReference Include="AspNetCore.HealthChecks.NpgSql" Version="$(AspNetCoreHealthChecksNpgSqlVersion)" />
+      <PackageReference Include="AspNetCore.HealthChecks.Redis" Version="$(AspNetCoreHealthChecksRedisVersion)" />
+      <PackageReference Include="AspNetCore.HealthChecks.Rabbitmq" Version="$(AspNetCoreHealthChecksRabbitMQVersion)" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

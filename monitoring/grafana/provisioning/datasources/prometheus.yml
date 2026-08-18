@@ -1,0 +1,11 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    # Tên service trong compose network, không phải localhost — Grafana và Prometheus
+    # là hai container khác nhau.
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false

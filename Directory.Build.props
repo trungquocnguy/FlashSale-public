@@ -1,0 +1,53 @@
+<!-- Directory.Build.props -->
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <!-- Shared package versions -->
+  <PropertyGroup>
+    <!-- Infrastructure -->
+    <StackExchangeRedisVersion>2.7.*</StackExchangeRedisVersion>
+    <NpgsqlEFCoreVersion>8.0.11</NpgsqlEFCoreVersion>
+    <EFCoreVersion>8.0.11</EFCoreVersion>
+    <MassTransitVersion>8.2.*</MassTransitVersion>
+
+    <!-- Logging -->
+    <SerilogVersion>4.0.*</SerilogVersion>
+    <SerilogSinksConsoleVersion>6.0.*</SerilogSinksConsoleVersion>
+    <SerilogEnrichersVersion>1.0.*</SerilogEnrichersVersion>
+
+    <!-- Validation -->
+    <FluentValidationVersion>11.9.*</FluentValidationVersion>
+
+    <!-- Messaging (Phase 1b) -->
+    <MassTransitVersion>8.2.*</MassTransitVersion>
+
+    <!-- Testing -->
+    <TestcontainersVersion>3.9.*</TestcontainersVersion>
+    <FluentAssertionsVersion>6.12.*</FluentAssertionsVersion>
+    <NSubstituteVersion>5.1.*</NSubstituteVersion>
+
+      <!-- Phase 2: Resilience -->
+      <PollyVersion>8.3.1</PollyVersion>
+      <PollyExtensionsHttpVersion>3.0.0</PollyExtensionsHttpVersion>
+      <MicrosoftExtensionsHttpPollyVersion>8.0.11</MicrosoftExtensionsHttpPollyVersion>
+
+      <!-- Phase 2: Observability -->
+      <OpenTelemetryVersion>1.15.3</OpenTelemetryVersion>
+      <OpenTelemetryInstrumentationVersion>1.15.1</OpenTelemetryInstrumentationVersion>
+      <OpenTelemetryExporterOtlpVersion>1.15.3</OpenTelemetryExporterOtlpVersion>
+      <OpenTelemetryExporterPrometheusAspNetCoreVersion>1.15.3-beta.1</OpenTelemetryExporterPrometheusAspNetCoreVersion>
+      <OpenTelemetryInstrumentationEntityFrameworkCoreVersion>1.12.0-beta.2</OpenTelemetryInstrumentationEntityFrameworkCoreVersion>
+      <OpenTelemetryInstrumentationStackExchangeRedisVersion>1.12.0-beta.2</OpenTelemetryInstrumentationStackExchangeRedisVersion>
+
+      <!-- Phase 2: Health checks -->
+      <AspNetCoreHealthChecksVersion>8.0.2</AspNetCoreHealthChecksVersion>
+      <AspNetCoreHealthChecksNpgSqlVersion>8.0.2</AspNetCoreHealthChecksNpgSqlVersion>
+      <AspNetCoreHealthChecksRedisVersion>8.0.1</AspNetCoreHealthChecksRedisVersion>
+      <AspNetCoreHealthChecksRabbitMQVersion>8.0.2</AspNetCoreHealthChecksRabbitMQVersion>
+  </PropertyGroup>
+</Project>

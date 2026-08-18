@@ -1,0 +1,136 @@
+{
+  "title": "FlashSale — Phase 3a",
+  "uid": "flashsale-3a",
+  "tags": ["flashsale"],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Queue depth (per campaign)",
+      "description": "seq - done từ Redis ticket counter. Chỉ MỘT instance thu (lease Redis) — trước khi có lease, 3 Api cùng emit và sum() trả gấp 3.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "flashsale_queue_depth_requests",
+          "legendFormat": "{{campaign_id}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "custom": { "fillOpacity": 10 } },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Stock remaining (per campaign)",
+      "description": "SUM stock:{campaignId}:shard:{i} trên mọi shard.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "flashsale_stock_remaining_units",
+          "legendFormat": "{{campaign_id}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "custom": { "fillOpacity": 10 } },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "p99 latency (derive từ histogram)",
+      "description": "histogram_quantile TRÊN TỔNG các bucket, không phải trung bình p99 của từng instance — p99 per-instance không aggregate được. PRD:301 đặt ngưỡng 500ms.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, route) (rate(flashsale_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99 {{route}}",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(flashsale_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50 (tất cả route)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "fillOpacity": 0 },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 0.5 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Order rate theo outcome",
+      "description": "Tách theo outcome có chủ đích: một hệ thống reject 90% traffic không được trông như đang xử lý 100%.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(flashsale_order_rate_orders_total[1m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "custom": { "fillOpacity": 20, "stacking": { "mode": "normal" } } },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Error rate theo kind",
+      "description": "PANEL TRỐNG LÀ TRẠNG THÁI TỐT: đây là counter, OTel chỉ tạo series sau lần Add đầu tiên, nên không có series nghĩa là chưa có lỗi hệ thống nào. Đã xác nhận query đúng bằng cách đối chiếu với order_rate — cùng dạng counter, có dữ liệu ngay khi có order. 402 (thẻ bị từ chối) KHÔNG được đếm ở đây: đó là business outcome, không phải lỗi hệ thống, và đếm nó sẽ làm alert nổ vì người mua nhập sai thẻ.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [
+        {
+          "expr": "sum by (kind) (rate(flashsale_error_rate_errors_total[1m]))",
+          "legendFormat": "{{kind}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "custom": { "fillOpacity": 20 } },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Instance đang scrape được",
+      "description": "Xác nhận Prometheus thấy MỌI replica. dns_sd_configs resolve tasks.<service> nên --scale api=3 hiện đủ 3; static_configs sẽ chỉ thấy 1.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [
+        {
+          "expr": "count by (job) (up{job=~\"api|worker|sse|payment\"})",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "color": { "mode": "thresholds" } },
+        "overrides": []
+      },
+      "options": { "textMode": "value_and_name", "colorMode": "value" }
+    }
+  ],
+  "schemaVersion": 39,
+  "version": 1
+}

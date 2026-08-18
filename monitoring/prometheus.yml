@@ -1,0 +1,56 @@
+global:
+  # 15s khớp chu kỳ MetricsCollectorService: scrape nhanh hơn chỉ đọc lại cùng một giá trị
+  # cache, còn scrape chậm hơn thì bỏ mất điểm đo.
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # docker_sd_configs, KHÔNG phải dns_sd_configs hay static_configs.
+  #
+  # Đã thử và loại cả hai cách kia, có đo:
+  #   - static_configs ["api:8080"]: một entry, resolve một IP → bỏ sót 2/3 instance.
+  #   - dns_sd_configs names:[api]: cũng chỉ ra 1 target. Docker DNS ROUND-ROBIN, mỗi query
+  #     trả đúng MỘT A record thay vì cả tập — đo trực tiếp: `getent ahostsv4 api` trong
+  #     network compose chỉ trả 192.168.97.12 dù đang có 3 container api.
+  #
+  # docker_sd_configs đọc Docker API nên thấy mọi container thật, kể cả khi số replica thay
+  # đổi lúc chạy. Đây đúng là trường hợp cần: exit criterion 3a #1 nói về hành vi khi scale,
+  # nên monitoring phải thấy được từng instance, không phải một cái đại diện.
+  - job_name: flashsale
+    docker_sd_configs:
+      # Qua docker-socket-proxy (nói HTTP), KHÔNG mount thẳng socket vào Prometheus.
+      # Xem docker-compose.app.yml § dockerproxy để biết lý do (quyền + bề mặt tấn công).
+      - host: http://dockerproxy:2375
+        refresh_interval: 15s
+        filters:
+          # Chỉ container của project này. Không filter thì Prometheus thử scrape cả
+          # postgres/redis/rabbitmq/jaeger — chúng không có /metrics và target sẽ đỏ vĩnh viễn,
+          # làm nhiễu panel "instance đang scrape được".
+          - name: label
+            values: ["com.docker.compose.project=flashsale"]
+
+    relabel_configs:
+      # Chỉ giữ 4 service .NET có endpoint /metrics.
+      - source_labels: [__meta_docker_container_label_com_docker_compose_service]
+        regex: "api|worker|sse|payment"
+        action: keep
+
+      # Port 8080 là cổng duy nhất các service này expose (xem Dockerfile: non-root nên
+      # không bind được <1024). __meta_docker_port_private_port có thể ra nhiều dòng nếu
+      # container expose nhiều cổng, nên chốt cứng 8080.
+      - source_labels: [__meta_docker_network_ip]
+        target_label: __address__
+        replacement: "$1:8080"
+
+      # job = tên service để phân biệt series của Api với Worker: flashsale_error_rate tồn
+      # tại trên CẢ HAI meter, và không có label này thì hai nguồn khác nhau trộn vào nhau.
+      - source_labels: [__meta_docker_container_label_com_docker_compose_service]
+        target_label: job
+
+      # instance = tên container (flashsale-api-1, -2, -3) thay vì IP: IP đổi mỗi lần
+      # recreate, nên một graph theo instance sẽ đứt đoạn ở mỗi lần deploy.
+      - source_labels: [__meta_docker_container_name]
+        regex: "/(.*)"
+        target_label: instance
+
+    metrics_path: /metrics

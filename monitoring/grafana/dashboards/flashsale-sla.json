@@ -1,0 +1,120 @@
+{
+  "title": "FlashSale — SLA & Exit Criteria",
+  "uid": "flashsale-sla",
+  "tags": ["flashsale"],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "p99 latency vs 500ms target",
+      "description": "PRD:301 đặt p99 < 500ms. Derive từ histogram bằng histogram_quantile TRÊN TỔNG bucket — không bao giờ lấy trung bình p99 của từng instance, vì p99 không aggregate được theo cách đó.",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(flashsale_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.5 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "area" }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Error rate vs 1% target",
+      "description": "Chỉ đếm 5xx. 429/503/410 KHÔNG phải lỗi — chúng là shed tải và sold-out có chủ đích, đếm vào đây sẽ làm alert nổ đúng lúc hệ thống đang tự bảo vệ. Panel trống (No data) khi không có request 5xx nào trong window là kết quả ĐÚNG, không phải query hỏng — verify bằng cách xem status label thật qua Prometheus (/api/v1/label/status/values) trước khi nghi ngờ cú pháp.",
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(rate(flashsale_request_duration_seconds_count{status=~\"5..\"}[5m])) / clamp_min(sum(rate(flashsale_request_duration_seconds_count[5m])), 0.001)",
+          "legendFormat": "5xx rate",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.01 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "area" }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Throughput",
+      "description": "Trần đo được trên một máy dev là ~500 req/s. Con số này bão hoà trong khi latency tăng tuyến tính theo tải — dấu hiệu queueing trước service rate cố định, không phải code chậm. Xem loadtest/results/p99-investigation-20260810.json.",
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 0 },
+      "targets": [
+        { "expr": "sum(rate(flashsale_request_duration_seconds_count[1m]))", "legendFormat": "req/s", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] },
+      "options": { "colorMode": "value", "graphMode": "area" }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Latency percentiles over time",
+      "description": "p50/p95/p99 cùng một trục. Khoảng cách p50↔p99 giãn ra là dấu hiệu tail latency, thường do queueing chứ không do đường code chậm đi.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(flashsale_request_duration_seconds_bucket[5m])))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(flashsale_request_duration_seconds_bucket[5m])))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(flashsale_request_duration_seconds_bucket[5m])))", "legendFormat": "p99", "refId": "C" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "fillOpacity": 0 },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.5 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Response mix by status — cái này giải thích p99, không phải ngược lại",
+      "description": "Phase 3a có một lần chẩn đoán sai vì đọc panel này ngược: 86% sold_out được cho là NGUYÊN NHÂN của p99 cao. Sai — sold_out là đường NGẮN NHẤT (một lần đọc Redis, không Postgres, không publish), nên tỷ lệ cao phải kéo p99 xuống. Dùng panel này để hiểu shape của tải, không dùng để suy ra latency.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "targets": [
+        {
+          "expr": "sum by (status) (rate(flashsale_request_duration_seconds_count[1m]))",
+          "legendFormat": "{{status}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "fillOpacity": 20, "stacking": { "mode": "normal" } } }, "overrides": [] }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Latency by route",
+      "description": "Tách theo route để thấy route nào thật sự chậm. /queue nặng hơn hẳn phần còn lại vì nó chạm Redis ~11 lệnh tuần tự (đếm từ trace Jaeger thật, không từ đọc code) rồi publish broker.",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 14 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, route) (rate(flashsale_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99 {{route}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 0 } }, "overrides": [] }
+    }
+  ],
+  "schemaVersion": 39,
+  "version": 1
+}

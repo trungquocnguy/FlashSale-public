@@ -1,0 +1,107 @@
+{
+  "title": "FlashSale — Infrastructure",
+  "uid": "flashsale-infra",
+  "tags": ["flashsale"],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Scrape targets up (per service)",
+      "description": "Xác nhận Prometheus thấy MỌI replica. docker_sd_configs resolve qua Docker API nên --scale api=3 hiện đủ 3; dns_sd_configs chỉ thấy 1 vì Docker DNS round-robin trả một A record mỗi query.",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "count by (job) (up{job=~\"api|worker|sse|payment\"})", "legendFormat": "{{job}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "fillOpacity": 10 } }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Thread pool queue length — chỉ dấu bão hoà",
+      "description": "Panel quan trọng nhất khi điều tra latency. Queue length > 0 kéo dài nghĩa là request đến nhanh hơn thread pool xử lý được — đúng trạng thái làm p99 tăng tuyến tính theo tải trong khi throughput đứng yên. Không có metric CPU trong OTel runtime instrumentation, nhưng chỉ số này phản ánh cùng hiện tượng và gần nguyên nhân hơn.",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "process_runtime_dotnet_thread_pool_queue_length{job=~\"api|worker\"}",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 10 },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 10 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Request rate per Api instance (load balancing)",
+      "description": "Ba đường phải xấp xỉ nhau. Lệch hẳn hoặc một đường về 0 nghĩa là NGINX đang gửi tới IP đã chết — upstream block resolve hostname MỘT LẦN lúc load config, đó là lý do proxy_pass dùng biến (xem nginx/nginx.conf).",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 7 },
+      "targets": [
+        {
+          "expr": "sum by (instance) (rate(http_server_request_duration_seconds_count{job=\"api\"}[1m]))",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "fillOpacity": 10 } }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Kestrel queued connections",
+      "description": "Connection nằm chờ trước khi Kestrel nhận. Tăng cùng lúc với thread pool queue là bằng chứng nút thắt ở tài nguyên process, không phải ở Redis/Postgres/broker.",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 7 },
+      "targets": [
+        { "expr": "kestrel_queued_connections{job=~\"api|sse|payment\"}", "legendFormat": "{{instance}}", "refId": "A" },
+        { "expr": "kestrel_active_connections{job=~\"api|sse|payment\"}", "legendFormat": "active {{instance}}", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "GC collections by generation",
+      "description": "Gen2 tăng đều dưới tải là bình thường; Gen2 tăng vọt kèm latency là dấu hiệu allocation pressure. Đối chiếu với allocation rate bên cạnh trước khi kết luận.",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 14 },
+      "targets": [
+        {
+          "expr": "sum by (generation) (rate(process_runtime_dotnet_gc_collections_count_total{job=~\"api|worker\"}[1m]))",
+          "legendFormat": "gen {{generation}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Lock contention + exceptions",
+      "description": "Hai chỉ số dễ bỏ qua nhưng nói nhiều: lock contention tăng khi nhiều thread tranh cùng một critical section; exception rate khác 0 mà error rate HTTP vẫn 0 nghĩa là exception đang bị bắt và nuốt ở đâu đó.",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 14 },
+      "targets": [
+        {
+          "expr": "sum by (instance) (rate(process_runtime_dotnet_monitor_lock_contention_count_total{job=~\"api|worker\"}[1m]))",
+          "legendFormat": "lock contention {{instance}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (instance) (rate(process_runtime_dotnet_exceptions_count_total{job=~\"api|worker\"}[1m]))",
+          "legendFormat": "exceptions {{instance}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+    }
+  ],
+  "schemaVersion": 39,
+  "version": 1
+}

@@ -1,0 +1,284 @@
+# Phase 3a — application services, multi-instance.
+#
+# Dùng CÙNG với docker-compose.yml (infra), không thay thế nó:
+#   docker compose -f docker-compose.yml -f docker-compose.app.yml up -d --build
+#
+# Vì sao tách file: docker-compose.yml là môi trường dev hàng ngày (chạy service bằng
+# `dotnet run`, chỉ cần infra). File này thêm tầng ứng dụng đã container hoá. Gộp vào một
+# file sẽ buộc mọi lần `docker compose up` phải build 4 image, làm vòng lặp dev chậm hẳn.
+#
+# Các service ở đây chạy ASPNETCORE_ENVIRONMENT=Production, nên appsettings.Development.json
+# KHÔNG được load. Mọi key bắt buộc phải cấp qua env var ở dưới — Worker thậm chí không có
+# appsettings.json base nào.
+
+x-dotnet-common: &dotnet-common
+  environment: &dotnet-env
+    ASPNETCORE_ENVIRONMENT: Production
+    # Tên host là tên service trong compose network, không phải localhost.
+    ConnectionStrings__Postgres: "Host=pgbouncer;Port=6432;Database=flashsale;Username=flashsale;Password=flashsale_dev_123;No Reset On Close=true;Max Auto Prepare=0"
+    Redis__ConnectionString: "redis:6379,abortConnect=false,connectTimeout=5000,syncTimeout=3000"
+    RabbitMQ__Host: rabbitmq
+    RabbitMQ__Port: "5672"
+    RabbitMQ__Username: flashsale
+    RabbitMQ__Password: flashsale_dev_123
+    # Jwt PHẢI giống nhau ở Api và SseService: Api sign queueToken, SseService validate nó.
+    # Lệch một ký tự → mọi lần SSE reconnect trả 401 và không log nào nói vì sao.
+    Jwt__Secret: "this-is-a-256-bit-secret-key-for-dev-only-replace-in-prod-!!!!"
+    Jwt__Issuer: flashsale-dev
+    Jwt__Audience: flashsale-api
+    # PHẢI là OpenTelemetry__OtlpEndpoint, KHÔNG phải OTEL_EXPORTER_OTLP_ENDPOINT.
+    # TelemetryExtensions.cs:87 đọc `configuration["OpenTelemetry:OtlpEndpoint"]` và fallback
+    # về http://localhost:4317. Đặt env var chuẩn OTEL ở đây không có tác dụng: config key
+    # không khớp nên mọi container export về localhost của CHÍNH NÓ, và trace mất hoàn toàn
+    # mà không một dòng log nào báo lỗi — OTLP exporter fail im lặng khi không có collector.
+    # Đã quan sát: Jaeger `/api/services` trả về `null` dù cấu hình trông đúng.
+    OpenTelemetry__OtlpEndpoint: "http://jaeger:4317"
+  depends_on:
+    # migrate phải XONG (không phải chỉ "đã start"): app khởi động trên schema chưa tồn tại
+    # sẽ fail ở query đầu tiên, và health check readiness sẽ báo Unhealthy mà nguyên nhân
+    # thật bị chôn trong log EF.
+    migrate:
+      condition: service_completed_successfully
+    # pgbouncer phải healthy: mọi service dùng connection string trỏ pgbouncer:6432, nên
+    # start trước khi nó nhận kết nối là một loạt lỗi "connection refused" lúc startup.
+    pgbouncer:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+
+  # ─── Migrate: chạy MỘT LẦN, trước mọi service ────────────────────────────────
+  # Vì sao là service riêng chứ không để app tự Migrate() lúc startup: có 3 instance Api và
+  # 2 Worker: cả 5 sẽ cùng chạy migration một lúc trên cùng database. EF không khoá chống
+  # việc đó, nên hai instance có thể cùng thấy "chưa apply" rồi cùng CREATE TABLE.
+  #
+  # Dùng psql của postgres image thay vì `dotnet ef`: image runtime là aspnet:8.0, không có
+  # SDK. Script được sinh bởi scripts/generate-schema.sh với --idempotent, nên chạy lại
+  # nhiều lần là no-op — điều kiện để `docker compose up` lần thứ hai không lỗi.
+  migrate:
+    image: postgres:16-alpine
+    container_name: flashsale-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: flashsale_dev_123
+    volumes:
+      - ./scripts/migrations:/migrations:ro
+    # ON_ERROR_STOP=1: mặc định psql bỏ qua lỗi và exit 0, khiến
+    # service_completed_successfully thoả mãn dù schema chưa được tạo — đúng loại lỗi im
+    # lặng mà cả file này tồn tại để tránh. Thứ tự 001 rồi 002 là bắt buộc: 002 INSERT vào
+    # bảng mà 001 tạo ra.
+    command: >
+      sh -c "
+      psql -h postgres -U flashsale -d flashsale -v ON_ERROR_STOP=1 -f /migrations/001-schema.sql &&
+      psql -h postgres -U flashsale -d flashsale -v ON_ERROR_STOP=1 -f /migrations/002-seed.sql &&
+      echo 'migrate: schema + seed OK'
+      "
+    restart: "no"
+
+  # ─── PgBouncer ───────────────────────────────────────────────────────────────
+  # transaction mode: connection được trả về pool sau MỖI transaction, không phải sau khi
+  # client disconnect. Đó là chế độ đáng dùng khi có nhiều instance app, nhưng nó CẤM
+  # prepared statement (statement sống trong session, mà session bị chia sẻ) — nên
+  # connection string phải có "Max Auto Prepare=0" và "No Reset On Close=true".
+  # Thiếu hai tham số đó thì lỗi chỉ xuất hiện lúc có tải, không phải lúc startup.
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.23.1-p2
+    container_name: flashsale-pgbouncer
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: flashsale
+      DB_PASSWORD: flashsale_dev_123
+      DB_NAME: flashsale
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "25"
+      ADMIN_USERS: flashsale
+      # LISTEN_PORT tường minh: image edoburu/pgbouncer mặc định listen 5432 (cùng cổng
+      # Postgres), nên nếu không đặt thì connection string trỏ 6432 sẽ connection-refused
+      # trong khi log PgBouncer vẫn báo "process up" — lỗi trông như PgBouncer chết dù nó khoẻ.
+      LISTEN_PORT: "6432"
+    ports:
+      - "6432:6432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U flashsale"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ─── Api × 3 ─────────────────────────────────────────────────────────────────
+  # Không đặt container_name và không map cổng host: `--scale api=3` cần cả hai bị bỏ trống,
+  # nếu không instance thứ hai xung đột tên/cổng. NGINX là đường vào duy nhất.
+  api:
+    build:
+      context: .
+      args:
+        SERVICE: FlashSale.Api
+    <<: *dotnet-common
+    environment:
+      <<: *dotnet-env
+      PaymentService__BaseUrl: "http://payment:8080"
+      # CORS phải khai tường minh (security checklist PRD:278) — appsettings.json base để
+      # AllowedOrigins rỗng, và Production không load file Development.
+      Cors__AllowedOrigins__0: "http://localhost:3000"
+      Cors__AllowedOrigins__1: "http://localhost:8080"
+      # Rate limit giữ NGUYÊN ngưỡng production (per-IP 20 req/s). NGINX set
+      # X-Forwarded-For, và RateLimitMiddleware.ResolveClientIp đã ưu tiên header đó rồi
+      # parse thành IPAddress, nên tier per-IP vẫn tính theo IP THẬT của client thay vì gộp
+      # tất cả vào IP của NGINX container. Nâng ngưỡng ở đây sẽ làm exit criterion 3a #1
+      # ("rate limit vẫn đúng sau khi scale") thành không kiểm được.
+      #
+      # Hệ quả cho k6: load test từ một host sẽ tự đụng 20 req/s per-IP. Đó là hành vi ĐÚNG,
+      # nên load test phải override ngưỡng khi chạy, chứ không phải stack hạ ngưỡng sẵn.
+    expose:
+      - "8080"
+
+  # ─── Worker × 2 ──────────────────────────────────────────────────────────────
+  # Hai instance chứng minh Phase 1b exit criterion #2 (mỗi message chỉ được xử lý bởi 1
+  # consumer) — điều kiện chưa từng có test nào kiểm.
+  worker:
+    build:
+      context: .
+      args:
+        SERVICE: FlashSale.Worker
+    <<: *dotnet-common
+    environment:
+      <<: *dotnet-env
+      PaymentService__BaseUrl: "http://payment:8080"
+    expose:
+      - "8080"
+
+  # ─── SseService × 1 ──────────────────────────────────────────────────────────
+  # CỐ TÌNH giữ 1 instance ở Phase 3a. ConnectionRegistry lưu connection in-memory
+  # (ConcurrentDictionary), nên scale ra 2 instance sẽ khiến client reconnect vào instance
+  # khác nhận stream mở nhưng IM LẶNG — không event nào, và trông như thành công.
+  # NGINX ip_hash cho sticky session là điều kiện cần, nhưng chưa đủ khi pod restart.
+  # Ghi ở PRD:246 là P1 gap. Scale service này chỉ an toàn sau khi registry chuyển sang
+  # Redis-backed hoặc SSE fanout qua Pub/Sub cho mọi instance.
+  sse:
+    build:
+      context: .
+      args:
+        SERVICE: FlashSale.SseService
+    <<: *dotnet-common
+    expose:
+      - "8080"
+
+  # ─── PaymentService × 1 ──────────────────────────────────────────────────────
+  # Không cần Postgres/RabbitMQ (chỉ mock gateway in-process), nhưng vẫn depends_on migrate
+  # để thứ tự khởi động nhất quán với các service khác.
+  payment:
+    build:
+      context: .
+      args:
+        SERVICE: FlashSale.PaymentService
+    <<: *dotnet-common
+    expose:
+      - "8080"
+
+  # ─── Prometheus ──────────────────────────────────────────────────────────────
+  # KHÔNG map port ra host trong stack production thật — /metrics của mọi service là
+  # anonymous (task 12.4 ghi rõ lý do: scraper không có JWT). Port 9090 mở ở đây cho việc
+  # verify/debug local; môi trường thật nên chỉ có Grafana public, Prometheus internal-only.
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: flashsale-prometheus
+    depends_on:
+      - api
+      - worker
+      - sse
+      - payment
+      - dockerproxy
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  # ─── Docker socket proxy ─────────────────────────────────────────────────────
+  # Prometheus cần Docker API để thấy MỌI replica. Hai cách kia đã thử và loại, có đo:
+  # static_configs và dns_sd_configs đều chỉ ra 1 target vì Docker DNS round-robin trả đúng
+  # một A record mỗi query (`getent ahostsv4 api` → 1 IP dù đang có 3 container).
+  #
+  # Proxy thay vì mount /var/run/docker.sock trực tiếp vào Prometheus, vì hai lý do — một
+  # về bảo mật, một về vận hành:
+  #   1. Mount trực tiếp cho Prometheus quyền đọc TOÀN BỘ Docker API của host, kể cả
+  #      container ngoài project. Proxy chỉ mở CONTAINERS=1 (read-only list/inspect),
+  #      mọi endpoint khác trả 403.
+  #   2. Image Prometheus chạy non-root (uid 65534), nên mount trực tiếp cho
+  #      "permission denied while trying to connect to the Docker daemon socket" — quan sát
+  #      thật, target rỗng hoàn toàn. Proxy chạy root và nói HTTP với Prometheus nên không
+  #      còn vấn đề quyền trên socket.
+  dockerproxy:
+    image: tecnativa/docker-socket-proxy:0.2
+    container_name: flashsale-dockerproxy
+    environment:
+      CONTAINERS: "1"
+      # NETWORKS=1 là BẮT BUỘC, không phải tuỳ chọn: docker_sd_configs gọi /networks để
+      # tính __meta_docker_network_ip — chính là thứ relabel dùng làm __address__. Tắt nó cho
+      # 403 "error while computing network labels" và target rỗng hoàn toàn (đã quan sát).
+      NETWORKS: "1"
+      # Mọi thứ khác mặc định 0 (403). Khai tường minh những endpoint nguy hiểm nhất để rõ ý:
+      # POST=0 nghĩa là proxy chỉ đọc, không thể start/stop/tạo container qua đường này.
+      POST: "0"
+      EXEC: "0"
+      IMAGES: "0"
+      VOLUMES: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+
+  # ─── Grafana ─────────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: flashsale-grafana
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: flashsale_dev_123
+      # Anonymous Viewer cho dev — không dùng nguyên vẹn ngoài local.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    restart: unless-stopped
+
+  # ─── NGINX ───────────────────────────────────────────────────────────────────
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: flashsale-nginx
+    depends_on:
+      - api
+      - sse
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  prometheus_data:
+    name: flashsale_prometheus_data
+  grafana_data:
+    name: flashsale_grafana_data

@@ -1,0 +1,35 @@
+# Không có file này thì `bin/` và `obj/` của máy dev bị copy vào build context.
+# Hậu quả không phải chỉ là image nặng: obj/ chứa project.assets.json trỏ tới đường dẫn
+# NuGet trên máy host, nên `dotnet restore` trong container có thể dùng lại asset cũ và
+# fail với lỗi khó hiểu về package không tìm thấy — hoặc tệ hơn, build ra image mang
+# binary cũ từ máy dev thay vì binary vừa build.
+**/bin/
+**/obj/
+**/out/
+
+# Không cần cho build, và làm bẩn layer cache mỗi lần đổi
+**/.git/
+**/.gitignore
+**/.vs/
+**/.vscode/
+**/.idea/
+**/*.user
+**/.DS_Store
+
+# Test không chạy trong image runtime
+tests/
+loadtest/
+
+# Tài liệu — đổi liên tục và không ảnh hưởng build.
+# Nằm ngoài build context nghĩa là sửa docs không invalidate layer restore.
+docs/
+ADRs/
+openspec/
+*.md
+
+# Không bao giờ đưa secret vào image
+**/appsettings.*.local.json
+**/*.pfx
+**/*.p12
+.env
+.env.*
